@@ -1,0 +1,615 @@
+openapi: 3.0.3
+info:
+  title: Librarian Web API
+  description: Optional web interface for file organization agent
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+
+paths:
+  /api/sessions:
+    get:
+      summary: List organization sessions
+      operationId: listSessions
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [analyzing, planning, reviewing, executing, completed, failed]
+          description: Filter by session status
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            minimum: 1
+            maximum: 100
+      responses:
+        '200':
+          description: Sessions retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SessionSummary'
+                  total:
+                    type: integer
+                  has_more:
+                    type: boolean
+
+    post:
+      summary: Create new organization session
+      operationId: createSession
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  description: User-friendly session name
+                directory:
+                  type: string
+                  description: Directory to organize
+                settings:
+                  $ref: '#/components/schemas/SessionSettings'
+              required:
+                - name
+                - directory
+      responses:
+        '201':
+          description: Session created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionDetail'
+        '400':
+          description: Invalid parameters
+
+  /api/sessions/{sessionId}:
+    get:
+      summary: Get session details
+      operationId: getSession
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Session details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionDetail'
+        '404':
+          description: Session not found
+
+    delete:
+      summary: Delete session and associated data
+      operationId: deleteSession
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Session deleted
+        '409':
+          description: Cannot delete active session
+
+  /api/sessions/{sessionId}/files:
+    get:
+      summary: Get files in session with filtering
+      operationId: getSessionFiles
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: category
+          in: query
+          schema:
+            type: string
+          description: Filter by classification category
+        - name: confidence_min
+          in: query
+          schema:
+            type: number
+            minimum: 0.0
+            maximum: 1.0
+          description: Minimum confidence score
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending_review, classified, duplicate]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+            minimum: 1
+        - name: per_page
+          in: query
+          schema:
+            type: integer
+            default: 50
+            minimum: 1
+            maximum: 200
+      responses:
+        '200':
+          description: Files retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  files:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FileDetail'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+
+  /api/sessions/{sessionId}/files/{fileId}:
+    get:
+      summary: Get detailed file information
+      operationId: getFileDetail
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: fileId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: File details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileDetailExtended'
+
+    patch:
+      summary: Update file classification
+      operationId: updateFileClassification
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: fileId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                classification:
+                  type: string
+                notes:
+                  type: string
+              required:
+                - classification
+      responses:
+        '200':
+          description: Classification updated
+        '404':
+          description: File not found
+
+  /api/sessions/{sessionId}/preview:
+    get:
+      summary: Get organization preview
+      operationId: getOrganizationPreview
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Organization preview
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationPreview'
+
+  /api/sessions/{sessionId}/execute:
+    post:
+      summary: Execute organization plan
+      operationId: executeOrganization
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                dry_run:
+                  type: boolean
+                  default: false
+                create_backup:
+                  type: boolean
+                  default: true
+      responses:
+        '202':
+          description: Execution started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  execution_id:
+                    type: string
+                    format: uuid
+        '409':
+          description: Session not ready for execution
+
+  /api/sessions/{sessionId}/progress:
+    get:
+      summary: Get real-time execution progress
+      operationId: getExecutionProgress
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Progress information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionProgress'
+
+  /api/sessions/{sessionId}/logs:
+    get:
+      summary: Get audit logs for session
+      operationId: getSessionLogs
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: operation_type
+          in: query
+          schema:
+            type: string
+            enum: [move, rename, create_folder, quarantine]
+        - name: success_only
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Audit logs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  logs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditLogEntry'
+
+  /api/duplicates:
+    get:
+      summary: Get duplicate file groups across all sessions
+      operationId: getDuplicateGroups
+      parameters:
+        - name: session_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+          description: Filter by specific session
+        - name: resolved
+          in: query
+          schema:
+            type: boolean
+          description: Filter by resolution status
+      responses:
+        '200':
+          description: Duplicate groups
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  groups:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DuplicateGroup'
+
+components:
+  schemas:
+    SessionSummary:
+      type: object
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        directory:
+          type: string
+        status:
+          type: string
+          enum: [analyzing, planning, reviewing, executing, completed, failed]
+        created_at:
+          type: string
+          format: date-time
+        file_count:
+          type: integer
+        progress:
+          type: number
+          minimum: 0.0
+          maximum: 1.0
+
+    SessionDetail:
+      allOf:
+        - $ref: '#/components/schemas/SessionSummary'
+        - type: object
+          properties:
+            settings:
+              $ref: '#/components/schemas/SessionSettings'
+            statistics:
+              type: object
+              properties:
+                total_size:
+                  type: integer
+                  description: Total size in bytes
+                classification_distribution:
+                  type: object
+                  additionalProperties:
+                    type: integer
+                duplicates_found:
+                  type: integer
+                review_queue_size:
+                  type: integer
+
+    SessionSettings:
+      type: object
+      properties:
+        recursive_scan:
+          type: boolean
+          default: true
+        include_patterns:
+          type: array
+          items:
+            type: string
+        exclude_patterns:
+          type: array
+          items:
+            type: string
+        enable_ml_classification:
+          type: boolean
+          default: true
+        confidence_threshold:
+          type: number
+          minimum: 0.0
+          maximum: 1.0
+          default: 0.85
+        naming_convention:
+          type: string
+          enum: [preserve, standardize, date_prefix]
+          default: standardize
+        folder_strategy:
+          type: string
+          enum: [by_type, by_content, by_date, hybrid]
+          default: hybrid
+
+    FileDetail:
+      type: object
+      properties:
+        file_id:
+          type: string
+          format: uuid
+        filename:
+          type: string
+        current_path:
+          type: string
+        size:
+          type: integer
+        modified_at:
+          type: string
+          format: date-time
+        classification:
+          type: string
+        confidence:
+          type: number
+        status:
+          type: string
+          enum: [pending_review, classified, duplicate]
+        is_duplicate:
+          type: boolean
+        proposed_path:
+          type: string
+
+    FileDetailExtended:
+      allOf:
+        - $ref: '#/components/schemas/FileDetail'
+        - type: object
+          properties:
+            extracted_text:
+              type: string
+              description: First 500 chars of extracted text
+            metadata:
+              type: object
+              description: File metadata
+            classification_history:
+              type: array
+              items:
+                type: object
+                properties:
+                  classification:
+                    type: string
+                  confidence:
+                    type: number
+                  method:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+
+    OrganizationPreview:
+      type: object
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        folder_tree:
+          type: object
+          description: Nested object representing folder structure
+        operation_summary:
+          type: object
+          properties:
+            total_operations:
+              type: integer
+            moves:
+              type: integer
+            renames:
+              type: integer
+            folder_creations:
+              type: integer
+            duplicates_to_handle:
+              type: integer
+        estimated_duration:
+          type: number
+          description: Estimated execution time in seconds
+
+    ExecutionProgress:
+      type: object
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [queued, running, completed, failed, cancelled]
+        progress:
+          type: number
+          minimum: 0.0
+          maximum: 1.0
+        current_operation:
+          type: string
+        operations_completed:
+          type: integer
+        operations_total:
+          type: integer
+        estimated_remaining:
+          type: number
+        errors:
+          type: array
+          items:
+            type: string
+
+    AuditLogEntry:
+      type: object
+      properties:
+        log_id:
+          type: string
+          format: uuid
+        timestamp:
+          type: string
+          format: date-time
+        operation_type:
+          type: string
+          enum: [move, rename, create_folder, quarantine]
+        source_path:
+          type: string
+        target_path:
+          type: string
+        success:
+          type: boolean
+        error_message:
+          type: string
+        rollback_available:
+          type: boolean
+
+    DuplicateGroup:
+      type: object
+      properties:
+        group_id:
+          type: string
+          format: uuid
+        content_hash:
+          type: string
+        file_count:
+          type: integer
+        total_size:
+          type: integer
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/FileDetail'
+        primary_file_id:
+          type: string
+          format: uuid
+        resolution_strategy:
+          type: string
+          enum: [keep_all, keep_primary, keep_newest, manual]
+        resolved:
+          type: boolean
+
+    Pagination:
+      type: object
+      properties:
+        page:
+          type: integer
+        per_page:
+          type: integer
+        total_items:
+          type: integer
+        total_pages:
+          type: integer
+        has_next:
+          type: boolean
+        has_prev:
+          type: boolean

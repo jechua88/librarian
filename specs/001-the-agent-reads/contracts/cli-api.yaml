@@ -1,0 +1,467 @@
+openapi: 3.0.3
+info:
+  title: Librarian CLI API
+  description: Command-line interface contracts for file organization agent
+  version: 1.0.0
+
+paths:
+  /scan:
+    post:
+      summary: Scan directory for files to organize
+      operationId: scanDirectory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                directory:
+                  type: string
+                  description: Root directory to scan
+                  example: "/home/user/documents"
+                recursive:
+                  type: boolean
+                  default: true
+                  description: Whether to scan subdirectories
+                include_patterns:
+                  type: array
+                  items:
+                    type: string
+                  description: File patterns to include
+                  example: ["*.pdf", "*.docx"]
+                exclude_patterns:
+                  type: array
+                  items:
+                    type: string
+                  description: File patterns to exclude
+                  example: [".*", "thumbs.db"]
+              required:
+                - directory
+      responses:
+        '200':
+          description: Scan completed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanResult'
+        '400':
+          description: Invalid directory or parameters
+        '403':
+          description: Access denied to directory
+        '404':
+          description: Directory not found
+
+  /analyze:
+    post:
+      summary: Analyze scanned files for classification
+      operationId: analyzeFiles
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                session_id:
+                  type: string
+                  format: uuid
+                  description: Session from scan operation
+                enable_ml:
+                  type: boolean
+                  default: true
+                  description: Enable ML-based classification
+                confidence_threshold:
+                  type: number
+                  minimum: 0.0
+                  maximum: 1.0
+                  default: 0.85
+                  description: Minimum confidence for auto-classification
+              required:
+                - session_id
+      responses:
+        '200':
+          description: Analysis completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalysisResult'
+        '404':
+          description: Session not found
+
+  /plan:
+    post:
+      summary: Generate organization plan
+      operationId: createPlan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                session_id:
+                  type: string
+                  format: uuid
+                naming_convention:
+                  type: string
+                  enum: [preserve, standardize, date_prefix]
+                  default: standardize
+                folder_strategy:
+                  type: string
+                  enum: [by_type, by_content, by_date, hybrid]
+                  default: hybrid
+                duplicate_handling:
+                  type: string
+                  enum: [keep_all, keep_newest, manual_review]
+                  default: manual_review
+              required:
+                - session_id
+      responses:
+        '200':
+          description: Plan created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationPlan'
+
+  /review:
+    get:
+      summary: Get files requiring manual review
+      operationId: getReviewQueue
+      parameters:
+        - name: session_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Review queue retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewQueue'
+
+    post:
+      summary: Submit review decisions
+      operationId: submitReviewDecisions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                session_id:
+                  type: string
+                  format: uuid
+                decisions:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/ReviewDecision'
+              required:
+                - session_id
+                - decisions
+      responses:
+        '200':
+          description: Decisions processed
+        '400':
+          description: Invalid decisions
+
+  /execute:
+    post:
+      summary: Execute organization plan
+      operationId: executePlan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                plan_id:
+                  type: string
+                  format: uuid
+                dry_run:
+                  type: boolean
+                  default: true
+                  description: Preview mode - don't actually move files
+                create_backup:
+                  type: boolean
+                  default: true
+                  description: Create backup before execution
+              required:
+                - plan_id
+      responses:
+        '200':
+          description: Execution completed or preview generated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionResult'
+        '409':
+          description: Plan already executed or invalid state
+
+  /undo:
+    post:
+      summary: Rollback organization changes
+      operationId: undoOrganization
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                session_id:
+                  type: string
+                  format: uuid
+                operation_limit:
+                  type: integer
+                  description: Maximum number of operations to undo
+                  minimum: 1
+              required:
+                - session_id
+      responses:
+        '200':
+          description: Rollback completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RollbackResult'
+        '400':
+          description: Cannot rollback - no operations to undo
+
+  /status:
+    get:
+      summary: Get session status and progress
+      operationId: getSessionStatus
+      parameters:
+        - name: session_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Session status retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionStatus'
+
+components:
+  schemas:
+    ScanResult:
+      type: object
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        total_files:
+          type: integer
+        total_size:
+          type: integer
+          description: Total size in bytes
+        file_types:
+          type: object
+          additionalProperties:
+            type: integer
+          description: Count of files by extension
+        scan_duration:
+          type: number
+          description: Scan time in seconds
+      required:
+        - session_id
+        - total_files
+
+    AnalysisResult:
+      type: object
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        analyzed_files:
+          type: integer
+        classification_distribution:
+          type: object
+          additionalProperties:
+            type: integer
+        confidence_distribution:
+          type: object
+          properties:
+            high:
+              type: integer
+              description: Files with confidence >= 0.85
+            medium:
+              type: integer
+              description: Files with confidence 0.60-0.84
+            low:
+              type: integer
+              description: Files with confidence < 0.60
+        duplicates_found:
+          type: integer
+        review_queue_size:
+          type: integer
+        analysis_duration:
+          type: number
+
+    OrganizationPlan:
+      type: object
+      properties:
+        plan_id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        total_operations:
+          type: integer
+        operations_by_type:
+          type: object
+          properties:
+            moves:
+              type: integer
+            renames:
+              type: integer
+            folder_creations:
+              type: integer
+            quarantines:
+              type: integer
+        estimated_duration:
+          type: number
+          description: Estimated execution time in seconds
+        folder_structure:
+          type: object
+          description: Proposed folder hierarchy
+        requires_review:
+          type: boolean
+
+    ReviewQueue:
+      type: object
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        total_items:
+          type: integer
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              file_id:
+                type: string
+                format: uuid
+              filename:
+                type: string
+              current_path:
+                type: string
+              suggested_category:
+                type: string
+              confidence:
+                type: number
+              reason:
+                type: string
+                enum: [low_confidence, conflicting_rules, manual_flag]
+              alternatives:
+                type: array
+                items:
+                  type: string
+
+    ReviewDecision:
+      type: object
+      properties:
+        file_id:
+          type: string
+          format: uuid
+        decision:
+          type: string
+          enum: [accept_suggestion, use_alternative, custom_category, skip]
+        custom_category:
+          type: string
+          description: Required if decision is 'custom_category'
+        alternative_index:
+          type: integer
+          description: Required if decision is 'use_alternative'
+      required:
+        - file_id
+        - decision
+
+    ExecutionResult:
+      type: object
+      properties:
+        plan_id:
+          type: string
+          format: uuid
+        dry_run:
+          type: boolean
+        success:
+          type: boolean
+        operations_completed:
+          type: integer
+        operations_failed:
+          type: integer
+        execution_duration:
+          type: number
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              operation_id:
+                type: string
+              error_message:
+                type: string
+        rollback_available:
+          type: boolean
+
+    RollbackResult:
+      type: object
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        operations_undone:
+          type: integer
+        success:
+          type: boolean
+        errors:
+          type: array
+          items:
+            type: string
+
+    SessionStatus:
+      type: object
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [analyzing, planning, reviewing, executing, completed, failed]
+        progress:
+          type: number
+          minimum: 0.0
+          maximum: 1.0
+        current_operation:
+          type: string
+        estimated_remaining:
+          type: number
+          description: Estimated time remaining in seconds
+        statistics:
+          type: object
+          properties:
+            files_processed:
+              type: integer
+            files_moved:
+              type: integer
+            files_renamed:
+              type: integer
+            duplicates_handled:
+              type: integer
+            errors_encountered:
+              type: integer
